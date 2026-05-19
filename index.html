@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>识字闯关 - 语音修复版</title>
+    <style>
+        * { box-sizing: border-box; user-select: none; }
+        body {
+            background: linear-gradient(145deg, #1f6392 0%, #0a3e5c 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: system-ui, 'Segoe UI', sans-serif;
+            margin: 0;
+            padding: 16px;
+        }
+        .game-card {
+            background: #fff8ef;
+            border-radius: 64px;
+            padding: 20px;
+            max-width: 620px;
+            width: 100%;
+            box-shadow: 0 25px 40px rgba(0,0,0,0.4);
+        }
+        .start-overlay {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+        .start-btn {
+            background: #f29b45;
+            border: none;
+            font-size: 1.8rem;
+            padding: 20px 30px;
+            border-radius: 60px;
+            font-weight: bold;
+            color: white;
+            cursor: pointer;
+            box-shadow: 0 6px 0 #9b4b1a;
+        }
+        .game-content { display: none; }
+        .big-hanzi { font-size: 5rem; text-align: center; }
+        .options-grid { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; margin: 20px 0; }
+        .option-card { background: #fedb8a; border: none; font-size: 1.5rem; padding: 12px 20px; border-radius: 60px; cursor: pointer; }
+        .voice-btn { background: #569fbb; border: none; font-size: 1.3rem; padding: 10px 24px; border-radius: 50px; cursor: pointer; }
+        .next-button { background: #f29b45; width: 80%; margin: 10px auto; display: block; border: none; font-size: 1.3rem; padding: 14px; border-radius: 50px; }
+        .message-board { background: #eedbaa; border-radius: 50px; padding: 12px; text-align: center; }
+    </style>
+</head>
+<body>
+<div class="game-card" id="gameRoot">
+    <div class="start-overlay" id="startOverlay">
+        <div class="big-hanzi">📖🎮</div>
+        <button class="start-btn" id="startBtn">🔊 点击启用语音并开始游戏</button>
+        <p style="margin-top: 20px; color:#b28746;">⚠️ 浏览器需要您先点击一次，才能播放语音</p>
+    </div>
+    <div class="game-content" id="gameContent">
+        <!-- 游戏界面会动态加载，保证语音可用 -->
+    </div>
+</div>
+<script>
+    // 完整游戏逻辑
+    const MASTER_WORD_SET = ["日","月","水","火","山","石","田","云","风","雨","雪","电","木","林","森","人","口","手","足","耳","目","马","牛","羊","鸟","鱼","虫","大","小","多"];
+    
+    function getPinyin(ch) {
+        const map = {"日":"rì","月":"yuè","水":"shuǐ","火":"huǒ","山":"shān","石":"shí","田":"tián","云":"yún","风":"fēng","雨":"yǔ","雪":"xuě","电":"diàn","木":"mù","林":"lín","森":"sēn","人":"rén","口":"kǒu","手":"shǒu","足":"zú","耳":"ěr","目":"mù","马":"mǎ","牛":"niú","羊":"yáng","鸟":"niǎo","鱼":"yú","虫":"chóng","大":"dà","小":"xiǎo","多":"duō"};
+        return map[ch] || ch;
+    }
+    
+    let currentLevel = 1, requiredCorrect = 3, correctCount = 0, usedWords = [], currentWord = "", optionsList = [], levelCompleted = false;
+    
+    function speak(w) { if(window.speechSynthesis){ window.speechSynthesis.cancel(); let u=new SpeechSynthesisUtterance(w); u.lang="zh-CN"; window.speechSynthesis.speak(u); } }
+    
+    function updateUI() {
+        document.getElementById("levelDisplay").innerText = `第${currentLevel}关`;
+        document.getElementById("needDisplay").innerHTML = `🎯 需认${requiredCorrect}字`;
+        document.getElementById("progressDisplay").innerHTML = `📖 ${correctCount}/${requiredCorrect}`;
+    }
+    
+    function renderGame() {
+        let html = `
+            <div class="game-header" style="display:flex; justify-content:space-between; background:#f7e0a3; border-radius:60px; padding:10px;">
+                <span id="levelDisplay">第1关</span>
+                <span id="needDisplay">🎯 需认3字</span>
+                <span id="progressDisplay">📖 0/3</span>
+            </div>
+            <div style="text-align:center; margin:20px 0">
+                <div class="big-hanzi" id="currentHanzi">⭐</div>
+                <div id="pinyinText" style="font-size:1.3rem; margin:8px">⭐</div>
+                <button class="voice-btn" id="speakBtn">🔊 读一读</button>
+            </div>
+            <div id="optionsContainer" class="options-grid"></div>
+            <div class="message-board" id="infoMsg">✨ 选择正确的汉字 ✨</div>
+            <button id="nextBtn" class="next-button" style="display:none">🌟 下一关 🌟</button>
+            <div style="text-align:center; margin-top:15px"><button id="resetBtn" class="next-button" style="background:#ac8e5a; display:inline-block; width:auto; padding:8px 20px;">🔄 重置</button></div>
+        `;
+        document.getElementById("gameContent").innerHTML = html;
+        updateUI();
+        loadNewWord();
+        document.getElementById("speakBtn").onclick = () => { if(currentWord) speak(currentWord); };
+        document.getElementById("nextBtn").onclick = nextLevel;
+        document.getElementById("resetBtn").onclick = resetGame;
+    }
+    
+    function loadNewWord() {
+        let avail = MASTER_WORD_SET.filter(w => !usedWords.includes(w));
+        if(avail.length===0){ usedWords=[]; avail=MASTER_WORD_SET; }
+        currentWord = avail[Math.floor(Math.random()*avail.length)];
+        document.getElementById("currentHanzi").innerText = currentWord;
+        document.getElementById("pinyinText").innerText = getPinyin(currentWord);
+        let opts = [{word:currentWord,correct:true}];
+        let candidates = MASTER_WORD_SET.filter(w=>w!==currentWord);
+        candidates.sort(()=>Math.random()-0.5);
+        for(let w of candidates){ if(opts.length<4 && !opts.some(o=>o.word===w)) opts.push({word:w,correct:false}); }
+        opts.sort(()=>Math.random()-0.5);
+        optionsList = opts;
+        let container = document.getElementById("optionsContainer");
+        container.innerHTML = "";
+        opts.forEach(opt=>{
+            let btn = document.createElement("button");
+            btn.className = "option-card";
+            btn.innerText = opt.word;
+            btn.onclick = () => {
+                if(levelCompleted) return;
+                if(opt.correct){
+                    if(usedWords.includes(currentWord)){ document.getElementById("infoMsg").innerText="⚠️ 这个字你已经认对过了！"; return; }
+                    correctCount++; usedWords.push(currentWord);
+                    updateUI();
+                    speak("正确！" + currentWord);
+                    document.getElementById("infoMsg").innerHTML = `✅ 正确！进度 ${correctCount}/${requiredCorrect}`;
+                    if(correctCount >= requiredCorrect){
+                        levelCompleted=true;
+                        document.getElementById("infoMsg").innerHTML = `🎉 过关！下一关需认${requiredCorrect+1}字 🎉`;
+                        document.getElementById("nextBtn").style.display = "block";
+                        return;
+                    }
+                    loadNewWord();
+                } else {
+                    speak("不对，再试试");
+                    document.getElementById("infoMsg").innerHTML = `❌ “${opt.word}”不对，正确答案是“${currentWord}”`;
+                }
+            };
+            container.appendChild(btn);
+        });
+    }
+    
+    function nextLevel() {
+        currentLevel++; requiredCorrect = currentLevel+2; correctCount=0; usedWords=[]; levelCompleted=false;
+        updateUI(); document.getElementById("nextBtn").style.display="none"; loadNewWord();
+        document.getElementById("infoMsg").innerHTML = `🚀 第${currentLevel}关，需要认对${requiredCorrect}个字！`;
+        speak(`进入第${currentLevel}关`);
+    }
+    
+    function resetGame() {
+        currentLevel=1; requiredCorrect=3; correctCount=0; usedWords=[]; levelCompleted=false;
+        updateUI(); document.getElementById("nextBtn").style.display="none"; loadNewWord();
+        document.getElementById("infoMsg").innerHTML = "✨ 已重置，从第1关开始 ✨";
+    }
+    
+    document.getElementById("startBtn").onclick = () => {
+        // 用户点击后，先播放一段静音或提示音来激活语音权限
+        let silent = new SpeechSynthesisUtterance(" ");
+        silent.volume = 0;
+        window.speechSynthesis.speak(silent);
+        document.getElementById("startOverlay").style.display = "none";
+        document.getElementById("gameContent").style.display = "block";
+        renderGame();
+        speak("游戏开始，点击喇叭可以听读音");
+    };
+</script>
+</body>
+</html>
